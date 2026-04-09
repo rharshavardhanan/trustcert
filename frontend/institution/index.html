@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TrustCert — Institution Portal</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600;700;800&family=Instrument+Sans:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --ink:#0c0c0f;
+  --ink2:#3a3a4a;
+  --ink3:#7a7a8a;
+  --paper:#f4f2ee;
+  --paper2:#eceae4;
+  --paper3:#e2dfd7;
+  --accent:#1a1aff;
+  --accent2:#0000cc;
+  --success:#006644;
+  --success-bg:#d4f0e4;
+  --danger:#cc0000;
+  --danger-bg:#fde8e8;
+  --warn:#7a4800;
+  --warn-bg:#fef3d8;
+  --radius:10px;
+  --font:'Syne',sans-serif;
+  --body:'Instrument Sans',sans-serif;
+}
+body{background:var(--paper);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.6;min-height:100vh}
+.top-bar{background:var(--ink);color:var(--paper);padding:0 40px;height:56px;display:flex;align-items:center;justify-content:space-between}
+.logo{font-family:var(--font);font-size:18px;font-weight:800;letter-spacing:-0.02em}
+.logo span{color:#4d4dff}
+.top-nav{display:flex;gap:24px}
+.top-nav a{color:var(--paper);opacity:0.6;text-decoration:none;font-size:13px;transition:opacity .15s}
+.top-nav a:hover{opacity:1}
+.hero{padding:60px 40px 40px;border-bottom:1px solid var(--paper3)}
+.hero-tag{font-size:11px;font-family:var(--font);font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:var(--ink3);margin-bottom:16px}
+.hero h1{font-family:var(--font);font-size:42px;font-weight:800;letter-spacing:-0.03em;line-height:1.1;margin-bottom:8px}
+.hero p{color:var(--ink2);max-width:520px;font-size:16px}
+.layout{display:grid;grid-template-columns:340px 1fr;gap:0;min-height:calc(100vh - 56px - 160px)}
+.sidebar{border-right:1px solid var(--paper3);padding:32px;background:var(--paper2)}
+.sidebar h2{font-family:var(--font);font-size:13px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink3);margin-bottom:20px}
+.inst-card{background:var(--paper);border:1px solid var(--paper3);border-radius:var(--radius);padding:16px;margin-bottom:10px;cursor:pointer;transition:border-color .15s,transform .1s}
+.inst-card:hover{border-color:var(--accent);transform:translateX(2px)}
+.inst-card.active{border-color:var(--accent);background:#f0f0ff}
+.inst-name{font-family:var(--font);font-size:15px;font-weight:700}
+.inst-domain{font-size:12px;color:var(--ink3);margin-top:2px;font-family:monospace}
+.inst-badge{display:inline-block;font-size:10px;font-weight:600;padding:2px 8px;border-radius:20px;margin-top:6px}
+.badge-verified{background:var(--success-bg);color:var(--success)}
+.badge-unverified{background:var(--warn-bg);color:var(--warn)}
+.main{padding:40px}
+.section-title{font-family:var(--font);font-size:22px;font-weight:800;letter-spacing:-0.02em;margin-bottom:6px}
+.section-sub{color:var(--ink3);font-size:14px;margin-bottom:28px}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:24px}
+.form-group{display:flex;flex-direction:column;gap:6px}
+.form-group.full{grid-column:1/-1}
+label{font-size:12px;font-weight:500;font-family:var(--font);color:var(--ink2);letter-spacing:0.04em;text-transform:uppercase}
+input,select{background:white;border:1.5px solid var(--paper3);border-radius:var(--radius);padding:10px 14px;font-family:var(--body);font-size:14px;color:var(--ink);outline:none;transition:border-color .15s}
+input:focus,select:focus{border-color:var(--accent)}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:11px 22px;border-radius:var(--radius);font-family:var(--font);font-size:13px;font-weight:700;letter-spacing:0.04em;cursor:pointer;border:none;transition:opacity .15s,transform .1s}
+.btn:hover{opacity:0.88}
+.btn:active{transform:scale(0.98)}
+.btn-primary{background:var(--accent);color:white}
+.btn-danger{background:var(--danger-bg);color:var(--danger);border:1px solid #f5c0c0}
+.btn-sm{padding:7px 14px;font-size:12px}
+.divider{height:1px;background:var(--paper3);margin:36px 0}
+.certs-grid{display:grid;gap:14px}
+.cert-card{background:white;border:1px solid var(--paper3);border-radius:var(--radius);padding:20px;display:grid;grid-template-columns:1fr auto;gap:16px;align-items:start}
+.cert-recipient{font-family:var(--font);font-size:17px;font-weight:700}
+.cert-course{font-size:13px;color:var(--ink2);margin-top:2px}
+.cert-meta{display:flex;gap:12px;margin-top:10px;flex-wrap:wrap}
+.cert-meta span{font-size:12px;color:var(--ink3);font-family:monospace}
+.cert-actions{display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.qr-popup{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:100;align-items:center;justify-content:center}
+.qr-popup.show{display:flex}
+.qr-box{background:white;border-radius:16px;padding:32px;text-align:center;max-width:360px;width:90%}
+.qr-box h3{font-family:var(--font);font-size:20px;font-weight:800;margin-bottom:6px}
+.qr-box p{font-size:13px;color:var(--ink3);margin-bottom:20px}
+.qr-box img{width:220px;height:220px;border:1px solid var(--paper3);border-radius:8px}
+.cert-id-display{font-family:monospace;font-size:11px;color:var(--ink3);margin-top:12px;word-break:break-all}
+.qr-close{margin-top:16px}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--ink);color:white;padding:12px 20px;border-radius:var(--radius);font-size:13px;font-family:var(--font);opacity:0;transform:translateY(10px);transition:all .2s;z-index:200}
+.toast.show{opacity:1;transform:translateY(0)}
+.toast.success{background:var(--success)}
+.toast.error{background:var(--danger)}
+.empty-state{text-align:center;padding:60px 20px;color:var(--ink3)}
+.empty-state h3{font-family:var(--font);font-size:18px;font-weight:700;color:var(--ink2);margin-bottom:8px}
+.hash-display{font-family:monospace;font-size:10px;color:var(--ink3);background:var(--paper2);padding:8px 12px;border-radius:6px;word-break:break-all;margin-top:6px}
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <div class="logo">Trust<span>Cert</span></div>
+  <nav class="top-nav">
+    <a href="index.html">Institution Portal</a>
+    <a href="../verifier/index.html">Verifier</a>
+    <a href="../mobile/index.html">Mobile Scanner</a>
+  </nav>
+</div>
+
+<div class="hero">
+  <div class="hero-tag">Institution Portal</div>
+  <h1>Issue cryptographically<br>signed certificates</h1>
+  <p>Every certificate is ECDSA-signed, SHA-256 hashed with timestamp, and verifiable by anyone worldwide.</p>
+</div>
+
+<div class="layout">
+  <aside class="sidebar">
+    <h2>Institutions</h2>
+    <div id="instList"></div>
+  </aside>
+
+  <main class="main">
+    <div id="issueSectionWrapper">
+      <div class="section-title">Issue New Certificate</div>
+      <div class="section-sub" id="issueSubtitle">Select an institution from the sidebar to issue certificates</div>
+
+      <div class="form-grid" id="issueForm">
+        <div class="form-group full">
+          <label>Recipient Full Name</label>
+          <input type="text" id="recipientName" placeholder="e.g. Harsha S" />
+        </div>
+        <div class="form-group">
+          <label>Recipient ID / Roll Number</label>
+          <input type="text" id="recipientId" placeholder="e.g. 23BRS1364" />
+        </div>
+        <div class="form-group">
+          <label>Course / Programme</label>
+          <input type="text" id="course" placeholder="e.g. B.Tech Computer Science" />
+        </div>
+        <div class="form-group">
+          <label>Grade / Score</label>
+          <input type="text" id="grade" placeholder="e.g. 8.7 CGPA" />
+        </div>
+        <div class="form-group">
+          <label>Valid Until (optional)</label>
+          <input type="date" id="validUntil" />
+        </div>
+        <div class="form-group full">
+          <button class="btn btn-primary" onclick="issueCertificate()">Sign & Issue Certificate →</button>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="section-title">Issued Certificates</div>
+      <div class="section-sub">All certificates signed by the selected institution</div>
+      <div class="certs-grid" id="certsList">
+        <div class="empty-state">
+          <h3>No institution selected</h3>
+          <p>Pick an institution from the sidebar</p>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="qr-popup" id="qrPopup">
+  <div class="qr-box">
+    <h3>Certificate QR Code</h3>
+    <p>Scan with TrustCert mobile verifier</p>
+    <img id="qrImg" src="" alt="QR Code" />
+    <div class="cert-id-display" id="qrCertId"></div>
+    <button class="btn btn-primary qr-close" onclick="closeQR()">Close</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const API = "http://localhost:8000";
+let selectedInst = null;
+
+async function loadInstitutions() {
+  const res = await fetch(`${API}/institutions`);
+  const insts = await res.json();
+  const el = document.getElementById("instList");
+  el.innerHTML = "";
+  insts.forEach(inst => {
+    const card = document.createElement("div");
+    card.className = "inst-card";
+    card.innerHTML = `
+      <div class="inst-name">${inst.name}</div>
+      <div class="inst-domain">${inst.domain}</div>
+      <span class="inst-badge ${inst.domain_verified ? 'badge-verified' : 'badge-unverified'}">
+        ${inst.domain_verified ? '✓ Domain Verified' : '⚠ Unverified'}
+      </span>
+    `;
+    card.onclick = () => selectInstitution(inst, card);
+    el.appendChild(card);
+  });
+}
+
+function selectInstitution(inst, cardEl) {
+  selectedInst = inst;
+  document.querySelectorAll(".inst-card").forEach(c => c.classList.remove("active"));
+  cardEl.classList.add("active");
+  document.getElementById("issueSubtitle").textContent = `Issuing as: ${inst.name} (${inst.domain})`;
+  loadCertificates(inst.id);
+}
+
+async function loadCertificates(instId) {
+  const res = await fetch(`${API}/institutions/${instId}/certificates`);
+  const data = await res.json();
+  const el = document.getElementById("certsList");
+
+  if (!data.certificates || data.certificates.length === 0) {
+    el.innerHTML = `<div class="empty-state"><h3>No certificates yet</h3><p>Issue the first one above</p></div>`;
+    return;
+  }
+
+  el.innerHTML = "";
+  data.certificates.forEach(cert => {
+    const card = document.createElement("div");
+    card.className = "cert-card";
+    const issued = new Date(cert.issued_at).toLocaleDateString("en-IN", {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+    card.innerHTML = `
+      <div>
+        <div class="cert-recipient">${cert.recipient_name}</div>
+        <div class="cert-course">${cert.course} · ${cert.grade}</div>
+        <div class="cert-meta">
+          <span>ID: ${cert.recipient_id}</span>
+          <span>Issued: ${issued}</span>
+        </div>
+        <div class="hash-display">SHA-256: ${cert.payload_hash}</div>
+      </div>
+      <div class="cert-actions">
+        <button class="btn btn-primary btn-sm" onclick="showQR('${cert.cert_id}', '${cert.qr_base64}')">View QR</button>
+        <button class="btn btn-danger btn-sm" onclick="revokeCert('${cert.cert_id}')">Revoke</button>
+      </div>
+    `;
+    el.appendChild(card);
+  });
+}
+
+async function issueCertificate() {
+  if (!selectedInst) { showToast("Select an institution first", "error"); return; }
+
+  const name = document.getElementById("recipientName").value.trim();
+  const rid = document.getElementById("recipientId").value.trim();
+  const course = document.getElementById("course").value.trim();
+  const grade = document.getElementById("grade").value.trim();
+  const validUntil = document.getElementById("validUntil").value;
+
+  if (!name || !rid || !course || !grade) { showToast("Fill all required fields", "error"); return; }
+
+  const res = await fetch(`${API}/certificates/issue`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      institution_id: selectedInst.id,
+      recipient_name: name,
+      recipient_id: rid,
+      course, grade,
+      valid_until: validUntil ? new Date(validUntil).toISOString() : ""
+    })
+  });
+
+  if (!res.ok) { const e = await res.json(); showToast(e.detail || "Error", "error"); return; }
+
+  showToast("Certificate signed and issued!", "success");
+  document.getElementById("recipientName").value = "";
+  document.getElementById("recipientId").value = "";
+  document.getElementById("course").value = "";
+  document.getElementById("grade").value = "";
+  loadCertificates(selectedInst.id);
+}
+
+async function revokeCert(certId) {
+  if (!confirm("Revoke this certificate? This cannot be undone.")) return;
+  const reason = prompt("Reason for revocation:") || "Revoked by institution";
+
+  const res = await fetch(`${API}/revoke`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({institution_id: selectedInst.id, cert_id: certId, reason})
+  });
+
+  if (!res.ok) { const e = await res.json(); showToast(e.detail || "Error", "error"); return; }
+  showToast("Certificate revoked and added to revocation chain", "success");
+  loadCertificates(selectedInst.id);
+}
+
+function showQR(certId, qrBase64) {
+  document.getElementById("qrImg").src = `data:image/png;base64,${qrBase64}`;
+  document.getElementById("qrCertId").textContent = certId;
+  document.getElementById("qrPopup").classList.add("show");
+}
+
+function closeQR() {
+  document.getElementById("qrPopup").classList.remove("show");
+}
+
+function showToast(msg, type = "") {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.className = `toast show ${type}`;
+  setTimeout(() => t.classList.remove("show"), 3000);
+}
+
+loadInstitutions();
+</script>
+</body>
+</html>

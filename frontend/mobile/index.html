@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>TrustCert — Scan & Verify</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=Instrument+Sans:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0a0a0f;
+  --surface:#13131a;
+  --surface2:#1e1e28;
+  --border:rgba(255,255,255,0.08);
+  --border2:rgba(255,255,255,0.15);
+  --text:#f0f0f5;
+  --muted:#6b6b80;
+  --accent:#4d4dff;
+  --success:#00c876;
+  --success-bg:rgba(0,200,118,0.12);
+  --success-border:rgba(0,200,118,0.3);
+  --danger:#ff4d4d;
+  --danger-bg:rgba(255,77,77,0.12);
+  --danger-border:rgba(255,77,77,0.3);
+  --warn:#ffb84d;
+  --warn-bg:rgba(255,184,77,0.12);
+  --font:'Syne',sans-serif;
+  --body:'Instrument Sans',sans-serif;
+}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--body)}
+.app{max-width:420px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column}
+
+.topbar{padding:16px 20px 12px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border)}
+.logo{font-family:var(--font);font-size:16px;font-weight:800;color:var(--text)}
+.logo em{color:var(--accent);font-style:normal}
+.back-link{font-size:12px;color:var(--muted);text-decoration:none}
+
+.scanner-section{padding:20px}
+.scanner-label{font-family:var(--font);font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--muted);margin-bottom:12px}
+.video-wrap{position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:1;border:2px solid var(--border2)}
+#video{width:100%;height:100%;object-fit:cover;display:block}
+.scan-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.scan-frame{width:60%;aspect-ratio:1;border:2px solid var(--accent);border-radius:8px;position:relative}
+.scan-frame::before,.scan-frame::after{content:'';position:absolute;width:20px;height:20px;border-color:var(--accent);border-style:solid}
+.scan-frame::before{top:-2px;left:-2px;border-width:3px 0 0 3px;border-radius:4px 0 0 0}
+.scan-frame::after{bottom:-2px;right:-2px;border-width:0 3px 3px 0;border-radius:0 0 4px 0}
+.scan-line{position:absolute;width:100%;height:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent);animation:scanline 2s ease-in-out infinite}
+@keyframes scanline{0%,100%{top:0;opacity:0}10%,90%{opacity:1}50%{top:100%}}
+
+.scanner-hint{text-align:center;margin-top:12px;font-size:13px;color:var(--muted)}
+
+.manual-section{padding:0 20px 20px}
+.divider{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.divider span{font-size:11px;color:var(--muted);white-space:nowrap}
+.divider::before,.divider::after{content:'';flex:1;height:1px;background:var(--border)}
+.input-row{display:flex;gap:8px}
+input[type=text]{flex:1;background:var(--surface);border:1.5px solid var(--border2);border-radius:10px;padding:11px 14px;font-family:var(--body);font-size:14px;color:var(--text);outline:none;transition:border-color .15s}
+input[type=text]::placeholder{color:var(--muted)}
+input[type=text]:focus{border-color:var(--accent)}
+.btn{padding:11px 18px;border-radius:10px;font-family:var(--font);font-size:13px;font-weight:700;border:none;cursor:pointer;transition:opacity .15s}
+.btn-accent{background:var(--accent);color:white}
+.btn:hover{opacity:0.85}
+
+.result-section{padding:0 20px 32px;display:none}
+.result-section.show{display:block}
+
+.result-card{border-radius:16px;padding:20px;border:1.5px solid}
+.result-card.verified{background:var(--success-bg);border-color:var(--success-border)}
+.result-card.tampered,.result-card.not_found,.result-card.revoked,.result-card.issuer_not_found{background:var(--danger-bg);border-color:var(--danger-border)}
+.result-card.pending{background:var(--surface2);border-color:var(--border2)}
+
+.result-header{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.result-icon{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0}
+.icon-verified{background:rgba(0,200,118,0.2)}
+.icon-fail{background:rgba(255,77,77,0.2)}
+.result-status{font-family:var(--font);font-size:18px;font-weight:800;line-height:1.2}
+.result-msg{font-size:13px;color:var(--muted);margin-top:2px}
+
+.fields-grid{display:flex;flex-direction:column;gap:10px;margin-bottom:16px}
+.field-row{display:flex;flex-direction:column;gap:2px}
+.field-label{font-size:10px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:var(--muted)}
+.field-value{font-size:15px;font-weight:500;color:var(--text)}
+
+.crypto-panel{background:var(--surface);border-radius:10px;padding:14px;margin-top:12px}
+.crypto-title{font-family:var(--font);font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
+.crypto-row{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}
+.crypto-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;margin-top:4px}
+.dot-pass{background:var(--success)}
+.dot-fail{background:var(--danger)}
+.crypto-text{flex:1}
+.crypto-label{font-size:12px;font-weight:500;color:var(--text)}
+.crypto-detail{font-size:10px;font-family:monospace;color:var(--muted);word-break:break-all;margin-top:2px}
+
+.badge-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.badge{font-size:11px;font-weight:600;padding:4px 10px;border-radius:20px}
+.badge-ok{background:var(--success-bg);color:var(--success)}
+.badge-fail{background:var(--danger-bg);color:var(--danger)}
+
+.scan-again{width:100%;margin-top:14px;background:var(--surface2);color:var(--text);border:1px solid var(--border2);border-radius:10px;padding:12px;font-family:var(--font);font-size:13px;font-weight:700;cursor:pointer}
+.loading-spinner{width:20px;height:20px;border:2px solid var(--border2);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite;margin:0 auto}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="logo">Trust<em>Cert</em> Scanner</div>
+    <a href="../institution/index.html" class="back-link">Institution Portal →</a>
+  </div>
+
+  <div class="scanner-section">
+    <div class="scanner-label">Point camera at certificate QR</div>
+    <div class="video-wrap">
+      <video id="video" autoplay playsinline muted></video>
+      <div class="scan-overlay">
+        <div class="scan-frame">
+          <div class="scan-line"></div>
+        </div>
+      </div>
+    </div>
+    <div class="scanner-hint" id="scanHint">Initializing camera…</div>
+  </div>
+
+  <div class="manual-section">
+    <div class="divider"><span>or enter certificate ID manually</span></div>
+    <div class="input-row">
+      <input type="text" id="manualId" placeholder="TC-XXXXXXXXXXXXXXXX" />
+      <button class="btn btn-accent" onclick="verifyManual()">Verify</button>
+    </div>
+  </div>
+
+  <div class="result-section" id="resultSection">
+    <div class="result-card" id="resultCard">
+      <div class="result-header">
+        <div class="result-icon" id="resultIcon"></div>
+        <div>
+          <div class="result-status" id="resultStatus"></div>
+          <div class="result-msg" id="resultMsg"></div>
+        </div>
+      </div>
+      <div class="fields-grid" id="fieldsGrid"></div>
+      <div class="crypto-panel" id="cryptoPanel"></div>
+      <div class="badge-row" id="badgeRow"></div>
+      <button class="scan-again" onclick="resetScanner()">Scan Another Certificate</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = "http://localhost:8000";
+let scanning = true;
+let videoStream = null;
+
+async function startCamera() {
+  try {
+    videoStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 640 } }
+    });
+    const video = document.getElementById("video");
+    video.srcObject = videoStream;
+    video.play();
+    document.getElementById("scanHint").textContent = "Align QR code within the frame";
+    requestAnimationFrame(scanFrame);
+  } catch {
+    document.getElementById("scanHint").textContent = "Camera unavailable — use manual entry below";
+  }
+}
+
+function scanFrame() {
+  if (!scanning) return;
+  const video = document.getElementById("video");
+  if (video.readyState !== video.HAVE_ENOUGH_DATA) {
+    requestAnimationFrame(scanFrame);
+    return;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(video, 0, 0);
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: "dontInvert" });
+  if (code) {
+    scanning = false;
+    handleQRData(code.data);
+    return;
+  }
+  requestAnimationFrame(scanFrame);
+}
+
+async function handleQRData(rawData) {
+  document.getElementById("scanHint").textContent = "QR detected — verifying…";
+  try {
+    const parsed = JSON.parse(rawData);
+    const certId = parsed.cert_id;
+    if (!certId) throw new Error("No cert_id in QR");
+    await verifyAndRender(certId);
+  } catch {
+    try {
+      await verifyAndRender(rawData.trim());
+    } catch {
+      renderResult({ valid: false, status: "NOT_FOUND", message: "Could not parse QR code data" });
+    }
+  }
+}
+
+async function verifyManual() {
+  const val = document.getElementById("manualId").value.trim();
+  if (!val) return;
+  scanning = false;
+  await verifyAndRender(val);
+}
+
+async function verifyAndRender(certId) {
+  showLoading();
+  try {
+    const res = await fetch(`${API}/verify/${certId}`);
+    const data = await res.json();
+    renderResult(data);
+  } catch {
+    renderResult({ valid: false, status: "NOT_FOUND", message: "Could not reach TrustCert server" });
+  }
+}
+
+function showLoading() {
+  const section = document.getElementById("resultSection");
+  section.classList.add("show");
+  document.getElementById("resultCard").className = "result-card pending";
+  document.getElementById("resultIcon").innerHTML = `<div class="loading-spinner"></div>`;
+  document.getElementById("resultStatus").textContent = "Verifying…";
+  document.getElementById("resultMsg").textContent = "Checking cryptographic signature";
+  document.getElementById("fieldsGrid").innerHTML = "";
+  document.getElementById("cryptoPanel").innerHTML = "";
+  document.getElementById("badgeRow").innerHTML = "";
+}
+
+function renderResult(data) {
+  const section = document.getElementById("resultSection");
+  section.classList.add("show");
+
+  const card = document.getElementById("resultCard");
+  const statusKey = (data.status || "NOT_FOUND").toLowerCase();
+  card.className = `result-card ${data.valid ? "verified" : statusKey}`;
+
+  const icon = document.getElementById("resultIcon");
+  if (data.valid) {
+    icon.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 3L5 6.5v5c0 4 3 7.5 7 8.5 4-1 7-4.5 7-8.5v-5L12 3z" fill="#00c876" opacity=".2" stroke="#00c876" stroke-width="1.5"/><path d="M8.5 12.5l2.5 2.5 5-5" stroke="#00c876" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    icon.className = "result-icon icon-verified";
+  } else {
+    icon.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 3L5 6.5v5c0 4 3 7.5 7 8.5 4-1 7-4.5 7-8.5v-5L12 3z" fill="#ff4d4d" opacity=".2" stroke="#ff4d4d" stroke-width="1.5"/><path d="M9 9l6 6M15 9l-6 6" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round"/></svg>`;
+    icon.className = "result-icon icon-fail";
+  }
+
+  const labels = {
+    VERIFIED: "Verified ✓", TAMPERED: "Tampered ✗", REVOKED: "Revoked ✗",
+    NOT_FOUND: "Not Found ✗", ISSUER_NOT_FOUND: "Issuer Unknown ✗"
+  };
+  document.getElementById("resultStatus").textContent = labels[data.status] || data.status;
+  document.getElementById("resultMsg").textContent = data.message || "";
+
+  const fields = document.getElementById("fieldsGrid");
+  fields.innerHTML = "";
+  if (data.valid) {
+    const rows = [
+      ["Recipient", data.recipient_name],
+      ["Student ID", data.recipient_id],
+      ["Course", data.course],
+      ["Grade / Score", data.grade],
+      ["Issued By", data.institution],
+      ["Institution Domain", data.institution_domain],
+      ["Issued At", new Date(data.issued_at).toLocaleString("en-IN")],
+      ["Valid Until", data.valid_until ? new Date(data.valid_until).toLocaleDateString("en-IN") : "No expiry"],
+    ];
+    rows.forEach(([label, value]) => {
+      fields.innerHTML += `<div class="field-row"><div class="field-label">${label}</div><div class="field-value">${value}</div></div>`;
+    });
+  }
+
+  const crypto = document.getElementById("cryptoPanel");
+  if (data.valid || data.status === "TAMPERED") {
+    const hashOk = data.hash_matches;
+    const sigOk = data.signature_valid;
+    const issued = new Date(data.issued_at || "").toISOString().replace("T", " ").substring(0, 19) + " UTC";
+    crypto.innerHTML = `
+      <div class="crypto-title">Cryptographic Verification Details</div>
+      <div class="crypto-row">
+        <div class="crypto-dot ${hashOk ? 'dot-pass' : 'dot-fail'}"></div>
+        <div class="crypto-text">
+          <div class="crypto-label">SHA-256 Payload Hash (with timestamp)</div>
+          <div class="crypto-detail">${data.payload_hash || "—"}</div>
+        </div>
+      </div>
+      <div class="crypto-row">
+        <div class="crypto-dot ${hashOk ? 'dot-pass' : 'dot-fail'}"></div>
+        <div class="crypto-text">
+          <div class="crypto-label">Recomputed Hash ${hashOk ? "matches" : "MISMATCH — data altered"}</div>
+          <div class="crypto-detail">${data.recomputed_hash || "—"}</div>
+        </div>
+      </div>
+      <div class="crypto-row">
+        <div class="crypto-dot ${sigOk ? 'dot-pass' : 'dot-fail'}"></div>
+        <div class="crypto-text">
+          <div class="crypto-label">ECDSA Signature ${sigOk ? "Valid" : "INVALID"}</div>
+          <div class="crypto-detail">Algorithm: ECDSA secp256k1 with SHA-256</div>
+        </div>
+      </div>
+      <div class="crypto-row">
+        <div class="crypto-dot dot-pass"></div>
+        <div class="crypto-text">
+          <div class="crypto-label">Timestamp bound to hash</div>
+          <div class="crypto-detail">${issued}</div>
+        </div>
+      </div>
+    `;
+  } else {
+    crypto.innerHTML = "";
+  }
+
+  const badges = document.getElementById("badgeRow");
+  badges.innerHTML = "";
+  if (data.valid) {
+    badges.innerHTML = `
+      <span class="badge badge-ok">Domain Verified</span>
+      <span class="badge badge-ok">Not Revoked</span>
+      <span class="badge badge-ok">Signature Valid</span>
+      <span class="badge badge-ok">Hash Matches</span>
+    `;
+  } else if (data.status === "REVOKED") {
+    badges.innerHTML = `<span class="badge badge-fail">Certificate Revoked</span>`;
+  } else if (data.status === "TAMPERED") {
+    if (!data.hash_matches) badges.innerHTML += `<span class="badge badge-fail">Hash Mismatch</span>`;
+    if (!data.signature_valid) badges.innerHTML += `<span class="badge badge-fail">Invalid Signature</span>`;
+  }
+}
+
+function resetScanner() {
+  document.getElementById("resultSection").classList.remove("show");
+  document.getElementById("manualId").value = "";
+  document.getElementById("scanHint").textContent = "Align QR code within the frame";
+  scanning = true;
+  requestAnimationFrame(scanFrame);
+}
+
+startCamera();
+</script>
+</body>
+</html>

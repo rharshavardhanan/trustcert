@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TrustCert — Verify Certificate</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=Instrument+Sans:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --ink:#0c0c0f;--ink2:#3a3a4a;--ink3:#7a7a8a;
+  --paper:#f4f2ee;--paper2:#eceae4;--paper3:#e2dfd7;
+  --accent:#1a1aff;
+  --success:#005c3a;--success-bg:#d4f0e4;--success-border:#a0dcc4;
+  --danger:#b30000;--danger-bg:#fde8e8;--danger-border:#f5b0b0;
+  --warn:#7a4800;--warn-bg:#fef3d8;
+  --radius:12px;
+  --font:'Syne',sans-serif;--body:'Instrument Sans',sans-serif;
+}
+body{background:var(--paper);color:var(--ink);font-family:var(--body);min-height:100vh}
+.topbar{background:var(--ink);height:56px;padding:0 40px;display:flex;align-items:center;justify-content:space-between}
+.logo{font-family:var(--font);font-size:18px;font-weight:800;color:#f4f2ee;letter-spacing:-0.02em}
+.logo em{color:#4d4dff;font-style:normal}
+.top-nav a{color:rgba(244,242,238,0.6);text-decoration:none;font-size:13px;margin-left:24px;transition:color .15s}
+.top-nav a:hover{color:#f4f2ee}
+.hero{padding:64px 40px 48px;max-width:900px;margin:0 auto;text-align:center}
+.hero-eyebrow{font-family:var(--font);font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:var(--ink3);margin-bottom:18px}
+.hero h1{font-family:var(--font);font-size:52px;font-weight:800;letter-spacing:-0.04em;line-height:1.05;margin-bottom:14px}
+.hero h1 em{font-style:italic;color:var(--accent)}
+.hero p{font-size:17px;color:var(--ink2);max-width:480px;margin:0 auto 36px}
+.search-box{display:flex;gap:0;max-width:560px;margin:0 auto;border:2px solid var(--ink);border-radius:var(--radius);overflow:hidden;background:white}
+.search-box input{flex:1;border:none;padding:14px 18px;font-family:var(--body);font-size:15px;color:var(--ink);outline:none}
+.search-box input::placeholder{color:var(--ink3)}
+.search-box button{background:var(--ink);color:var(--paper);border:none;padding:14px 24px;font-family:var(--font);font-size:13px;font-weight:700;cursor:pointer;transition:background .15s;white-space:nowrap}
+.search-box button:hover{background:#1a1aff}
+
+.content{max-width:800px;margin:0 auto;padding:0 40px 80px}
+
+.result-wrapper{display:none}
+.result-wrapper.show{display:block}
+
+.result-hero{border-radius:20px;padding:36px;margin-bottom:24px;border:2px solid}
+.result-hero.verified{background:var(--success-bg);border-color:var(--success-border)}
+.result-hero.fail{background:var(--danger-bg);border-color:var(--danger-border)}
+
+.rh-top{display:flex;align-items:center;gap:20px;margin-bottom:24px}
+.rh-icon{width:56px;height:56px;border-radius:14px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.rh-icon.verified{background:rgba(0,92,58,0.15)}
+.rh-icon.fail{background:rgba(179,0,0,0.12)}
+.rh-title{font-family:var(--font);font-size:28px;font-weight:800;letter-spacing:-0.02em}
+.rh-sub{font-size:14px;color:var(--ink2);margin-top:4px}
+
+.fields-table{width:100%;border-collapse:collapse}
+.fields-table tr{border-bottom:1px solid rgba(0,0,0,0.06)}
+.fields-table tr:last-child{border-bottom:none}
+.fields-table td{padding:10px 0;font-size:14px}
+.fields-table td:first-child{color:var(--ink2);width:160px;font-size:13px}
+.fields-table td:last-child{font-weight:500;color:var(--ink)}
+
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px}
+.info-card{background:white;border:1px solid var(--paper3);border-radius:var(--radius);padding:20px}
+.card-title{font-family:var(--font);font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink3);margin-bottom:14px}
+.check-row{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.check-row:last-child{margin-bottom:0}
+.check-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;margin-top:5px}
+.dot-ok{background:#00a86b}
+.dot-fail{background:#cc0000}
+.dot-warn{background:#d4880a}
+.check-content{}
+.check-label{font-size:13px;font-weight:500;color:var(--ink)}
+.check-detail{font-size:11px;font-family:monospace;color:var(--ink3);margin-top:2px;word-break:break-all}
+
+.hash-block{background:var(--paper2);border-radius:var(--radius);padding:16px;margin-bottom:16px}
+.hash-label{font-family:var(--font);font-size:10px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink3);margin-bottom:6px}
+.hash-value{font-family:monospace;font-size:12px;color:var(--ink);word-break:break-all;line-height:1.5}
+.hash-match{font-size:11px;margin-top:6px;font-weight:500}
+.hash-match.ok{color:var(--success)}
+.hash-match.fail{color:var(--danger)}
+
+.warning-banner{background:var(--warn-bg);border:1px solid #f0c060;border-radius:var(--radius);padding:14px 18px;font-size:13px;color:var(--warn);margin-bottom:16px}
+.warning-banner strong{font-weight:600}
+
+.loading{text-align:center;padding:48px;color:var(--ink3)}
+.spinner{width:32px;height:32px;border:3px solid var(--paper3);border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite;margin:0 auto 12px}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.demo-banner{background:var(--paper2);border:1px solid var(--paper3);border-radius:var(--radius);padding:16px 20px;margin-bottom:28px;display:flex;align-items:center;justify-content:space-between;flex-wrap:gap}
+.demo-text{font-size:13px;color:var(--ink2)}
+.demo-text strong{color:var(--ink)}
+.demo-btns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.demo-btn{padding:7px 14px;border-radius:8px;font-family:var(--font);font-size:12px;font-weight:700;border:1.5px solid;cursor:pointer;transition:all .15s}
+.demo-btn-normal{border-color:var(--accent);background:transparent;color:var(--accent)}
+.demo-btn-normal:hover{background:var(--accent);color:white}
+.demo-btn-revoke{border-color:var(--danger);background:transparent;color:var(--danger)}
+.demo-btn-revoke:hover{background:var(--danger);color:white}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">Trust<em>Cert</em></div>
+  <nav class="top-nav">
+    <a href="../institution/index.html">Institution Portal</a>
+    <a href="../mobile/index.html">Mobile Scanner</a>
+  </nav>
+</div>
+
+<div class="hero">
+  <div class="hero-eyebrow">Certificate Verifier</div>
+  <h1>Is this certificate <em>real?</em></h1>
+  <p>Enter a certificate ID or paste the QR payload to cryptographically verify any TrustCert-issued credential.</p>
+  <div class="search-box">
+    <input type="text" id="certInput" placeholder="Enter Certificate ID (e.g. TC-A3F9C2B7E1D40847)" onkeydown="if(event.key==='Enter')verify()" />
+    <button onclick="verify()">Verify →</button>
+  </div>
+</div>
+
+<div class="content">
+  <div class="demo-banner" id="demoBanner">
+    <div>
+      <div class="demo-text"><strong>Demo mode:</strong> A sample certificate has been pre-loaded. Try the buttons below.</div>
+      <div class="demo-btns">
+        <button class="demo-btn demo-btn-normal" onclick="loadDemo('valid')">Verify Valid Certificate</button>
+        <button class="demo-btn demo-btn-normal" onclick="loadDemo('tampered')">Simulate Tampered</button>
+        <button class="demo-btn demo-btn-revoke" onclick="loadDemo('revoked')">Simulate Revoked</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="result-wrapper" id="resultWrapper">
+    <div id="resultContent"></div>
+  </div>
+</div>
+
+<script>
+const API = "http://localhost:8000";
+let demoCertId = null;
+
+async function loadDemoCertId() {
+  try {
+    const res = await fetch(`${API}/demo/first-cert-id`);
+    const data = await res.json();
+    demoCertId = data.cert_id;
+    document.getElementById("certInput").placeholder = `e.g. ${demoCertId}`;
+  } catch {}
+}
+
+async function loadDemo(mode) {
+  if (!demoCertId) return;
+  if (mode === "valid") {
+    await verifyById(demoCertId);
+  } else if (mode === "tampered") {
+    renderTamperedDemo();
+  } else if (mode === "revoked") {
+    await revokeAndShow();
+  }
+}
+
+async function revokeAndShow() {
+  try {
+    await fetch(`${API}/revoke`, {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({institution_id:"INST-VIT", cert_id: demoCertId, reason: "Demo revocation"})
+    });
+  } catch {}
+  await verifyById(demoCertId);
+}
+
+function renderTamperedDemo() {
+  const fakeData = {
+    valid: false, status: "TAMPERED",
+    message: "Signature verification failed — certificate data has been tampered with",
+    cert_id: demoCertId,
+    hash_matches: false,
+    signature_valid: false,
+    payload_hash: "a3f9c2b7e1d408471c9a2b3e4f506172839405b6c7d8e9f0a1b2c3d4e5f60718",
+    recomputed_hash: "ff1e2d3c4b5a69788796a5b4c3d2e1f00102030405060708090a0b0c0d0e0f10",
+    issued_at: new Date().toISOString()
+  };
+  render(fakeData);
+}
+
+async function verify() {
+  const val = document.getElementById("certInput").value.trim();
+  if (!val) return;
+  await verifyById(val);
+}
+
+async function verifyById(certId) {
+  showLoading();
+  try {
+    const res = await fetch(`${API}/verify/${encodeURIComponent(certId)}`);
+    const data = await res.json();
+    render(data);
+  } catch {
+    render({valid:false, status:"NOT_FOUND", message:"Could not reach TrustCert server. Ensure the backend is running."});
+  }
+}
+
+function showLoading() {
+  const w = document.getElementById("resultWrapper");
+  w.classList.add("show");
+  document.getElementById("resultContent").innerHTML = `
+    <div class="loading">
+      <div class="spinner"></div>
+      <div>Verifying cryptographic signature…</div>
+    </div>`;
+}
+
+function render(data) {
+  const w = document.getElementById("resultWrapper");
+  w.classList.add("show");
+
+  const isValid = data.valid;
+  const statusKey = (data.status || "").toLowerCase();
+
+  let html = "";
+
+  if (isValid) {
+    const issued = new Date(data.issued_at).toLocaleString("en-IN", {dateStyle:"long", timeStyle:"short"});
+    const validUntil = data.valid_until ? new Date(data.valid_until).toLocaleDateString("en-IN", {dateStyle:"long"}) : "No expiry set";
+
+    html += `
+    <div class="result-hero verified">
+      <div class="rh-top">
+        <div class="rh-icon verified">
+          <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
+            <path d="M16 4L6 9v8c0 6.6 4.8 12.8 10 14 5.2-1.2 10-7.4 10-14V9L16 4z" fill="#005c3a" opacity=".2" stroke="#005c3a" stroke-width="1.5"/>
+            <path d="M11 16.5l3.5 3.5 7-7" stroke="#005c3a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div>
+          <div class="rh-title" style="color:var(--success)">Certificate Verified</div>
+          <div class="rh-sub">${data.message}</div>
+        </div>
+      </div>
+      <table class="fields-table">
+        <tr><td>Recipient</td><td>${data.recipient_name}</td></tr>
+        <tr><td>Student ID</td><td>${data.recipient_id}</td></tr>
+        <tr><td>Course</td><td>${data.course}</td></tr>
+        <tr><td>Grade</td><td>${data.grade}</td></tr>
+        <tr><td>Issued By</td><td>${data.institution}</td></tr>
+        <tr><td>Institution Domain</td><td>${data.institution_domain} ${data.domain_verified ? '✓' : ''}</td></tr>
+        <tr><td>Issued At</td><td>${issued}</td></tr>
+        <tr><td>Valid Until</td><td>${validUntil}</td></tr>
+        <tr><td>Certificate ID</td><td style="font-family:monospace;font-size:12px">${data.cert_id}</td></tr>
+      </table>
+    </div>`;
+
+    html += `<div class="two-col">
+      <div class="info-card">
+        <div class="card-title">Cryptographic Checks</div>
+        <div class="check-row">
+          <div class="check-dot ${data.hash_matches ? 'dot-ok':'dot-fail'}"></div>
+          <div class="check-content">
+            <div class="check-label">SHA-256 Hash ${data.hash_matches ? 'matches' : 'MISMATCH'}</div>
+            <div class="check-detail">Timestamp included in hash input</div>
+          </div>
+        </div>
+        <div class="check-row">
+          <div class="check-dot ${data.signature_valid ? 'dot-ok':'dot-fail'}"></div>
+          <div class="check-content">
+            <div class="check-label">ECDSA Signature ${data.signature_valid ? 'valid' : 'INVALID'}</div>
+            <div class="check-detail">secp256k1 curve · SHA-256 digest</div>
+          </div>
+        </div>
+        <div class="check-row">
+          <div class="check-dot dot-ok"></div>
+          <div class="check-content">
+            <div class="check-label">Not in revocation list</div>
+            <div class="check-detail">HMAC-signed revocation chain checked</div>
+          </div>
+        </div>
+        <div class="check-row">
+          <div class="check-dot ${data.domain_verified ? 'dot-ok':'dot-warn'}"></div>
+          <div class="check-content">
+            <div class="check-label">Domain ${data.domain_verified ? 'verified' : 'unverified'}</div>
+            <div class="check-detail">${data.institution_domain}</div>
+          </div>
+        </div>
+      </div>
+      <div class="info-card">
+        <div class="card-title">Hash Verification</div>
+        <div class="hash-label">Original payload hash (SHA-256)</div>
+        <div class="hash-value">${data.payload_hash}</div>
+        <div class="hash-label" style="margin-top:12px">Recomputed hash</div>
+        <div class="hash-value">${data.recomputed_hash}</div>
+        <div class="hash-match ok">✓ Hashes match — data not altered</div>
+      </div>
+    </div>`;
+
+    html += `<div class="info-card">
+      <div class="card-title">Institution Public Key (used for verification)</div>
+      <div class="hash-value" style="font-size:11px;line-height:1.6">${data.public_key_used}</div>
+    </div>`;
+
+  } else {
+    const icons = {
+      TAMPERED: `<path d="M16 4L6 9v8c0 6.6 4.8 12.8 10 14 5.2-1.2 10-7.4 10-14V9L16 4z" fill="#b30000" opacity=".2" stroke="#b30000" stroke-width="1.5"/><path d="M12 12l8 8M20 12l-8 8" stroke="#b30000" stroke-width="2.5" stroke-linecap="round"/>`,
+      REVOKED: `<path d="M16 4L6 9v8c0 6.6 4.8 12.8 10 14 5.2-1.2 10-7.4 10-14V9L16 4z" fill="#b30000" opacity=".2" stroke="#b30000" stroke-width="1.5"/><path d="M16 10v6M16 19v2" stroke="#b30000" stroke-width="2.5" stroke-linecap="round"/>`,
+      NOT_FOUND: `<circle cx="16" cy="16" r="11" stroke="#b30000" stroke-width="1.5"/><path d="M12 12l8 8M20 12l-8 8" stroke="#b30000" stroke-width="2" stroke-linecap="round"/>`
+    };
+    const titles = {TAMPERED:"Certificate Tampered", REVOKED:"Certificate Revoked", NOT_FOUND:"Certificate Not Found", ISSUER_NOT_FOUND:"Issuer Unknown"};
+
+    html += `
+    <div class="result-hero fail">
+      <div class="rh-top">
+        <div class="rh-icon fail">
+          <svg width="30" height="30" viewBox="0 0 32 32" fill="none">${icons[data.status] || icons.NOT_FOUND}</svg>
+        </div>
+        <div>
+          <div class="rh-title" style="color:var(--danger)">${titles[data.status] || "Verification Failed"}</div>
+          <div class="rh-sub">${data.message}</div>
+        </div>
+      </div>
+    </div>`;
+
+    if (data.status === "TAMPERED") {
+      html += `
+      <div class="warning-banner">
+        <strong>Warning:</strong> The certificate data does not match the original signed record. Either the fields were altered after issuance, or this QR code belongs to a different certificate.
+      </div>
+      <div class="two-col">
+        <div class="info-card">
+          <div class="card-title">What failed</div>
+          <div class="check-row">
+            <div class="check-dot ${data.hash_matches ? 'dot-ok':'dot-fail'}"></div>
+            <div class="check-content"><div class="check-label">SHA-256 hash ${data.hash_matches ? 'matches' : 'MISMATCH'}</div></div>
+          </div>
+          <div class="check-row">
+            <div class="check-dot ${data.signature_valid ? 'dot-ok':'dot-fail'}"></div>
+            <div class="check-content"><div class="check-label">ECDSA signature ${data.signature_valid ? 'valid' : 'INVALID'}</div></div>
+          </div>
+        </div>
+        <div class="info-card">
+          <div class="card-title">Hash Comparison</div>
+          <div class="hash-label">Stored hash</div>
+          <div class="hash-value">${data.payload_hash || "—"}</div>
+          <div class="hash-label" style="margin-top:10px">Recomputed hash</div>
+          <div class="hash-value">${data.recomputed_hash || "—"}</div>
+          <div class="hash-match fail">✗ Hashes differ — data was altered</div>
+        </div>
+      </div>`;
+    }
+  }
+
+  document.getElementById("resultContent").innerHTML = html;
+}
+
+loadDemoCertId();
+</script>
+</body>
+</html>
