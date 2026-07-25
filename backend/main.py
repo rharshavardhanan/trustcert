@@ -1,264 +1,597 @@
-import os
-import re
-import sys
+"""TrustCert API.
+
+Routes are declared under `/api` because on Vercel the SPA and this function share one domain and
+`vercel.json` rewrites `/api/*` here. The same prefix is used locally via the Vite dev proxy, so
+paths are identical in both environments.
+
+The load-bearing rule in this file is in `issue_certificate`: a certificate is stored only after
+its signature verifies against the institution's registered public key. The server cannot produce
+that signature — it holds no private keys — so this check is what makes browser-side signing real
+rather than decorative.
+"""
+
+from __future__ import annotations
+
+import logging
+import secrets
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-sys.path.insert(0, os.path.dirname(__file__))
-
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt.exceptions import PyJWTError
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
-import auth as authn
-import crypto_engine as crypto
-import database as db
-from pdf_generator import generate_certificate_pdf, list_templates
-from qr_generator import generate_qr_base64, generate_qr_image
+from . import auth as authn
+from . import config
+from . import crypto_engine as crypto
+from . import domain_dns, seed
+from .pdf_generator import generate_certificate_pdf, list_templates
+from .qr_generator import generate_qr_base64, generate_qr_image, verify_url
+from .storage import db, repo, schema
 
-_cors = os.environ.get("TRUSTCERT_CORS_ORIGINS", "*").strip()
-_allow_origins = [o.strip() for o in _cors.split(",") if o.strip()]
+logger = logging.getLogger("trustcert")
 
-app = FastAPI(title="TrustCert API", version="2.1.0")
+# How far a client-claimed issue timestamp may drift from server time. The timestamp is inside the
+# signed payload, so without a bound an institution could backdate or postdate a credential.
+ISSUED_AT_TOLERANCE = timedelta(minutes=10)
+
+MAX_TEXT = 200
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    with db.connect() as conn:
+        schema.init(conn)
+        if config.SEED_DEMO_DATA:
+            seed.seed(conn)
+    yield
+
+
+app = FastAPI(title="TrustCert API", version="3.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_allow_origins if _allow_origins else ["*"],
+    allow_origins=config.CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
-bearer_scheme = HTTPBearer(auto_error=True)
+api = APIRouter(prefix="/api")
+
+# auto_error=False so a missing header and a bad token both surface as 401. FastAPI's default
+# raises 403 for a missing header, which reads as "authenticated but forbidden" and misleads
+# clients into not retrying with credentials.
+bearer = HTTPBearer(auto_error=False)
 
 
-def get_bearer_institution(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+# --- auth dependency --------------------------------------------------------------------------
+
+
+def current_institution_id(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer),
 ) -> str:
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired session",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if credentials is None or not credentials.credentials:
+        raise unauthorized
     try:
         return authn.decode_token(credentials.credentials)
     except PyJWTError:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
+        raise unauthorized
 
 
-def normalize_domain(raw: str) -> str:
-    d = raw.strip().lower()
-    d = re.sub(r"^https?://", "", d)
-    d = d.split("/")[0].strip(".")
-    return d
+def require_active_institution(inst_id: str, conn) -> dict:
+    inst = repo.get_institution(conn, inst_id)
+    if not inst or not inst["active"]:
+        raise HTTPException(status_code=404, detail="Institution not found")
+    return inst
+
+
+# --- models -----------------------------------------------------------------------------------
+
+
+def _clean(v: str) -> str:
+    return " ".join((v or "").split())
+
+
+class RegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=MAX_TEXT)
+    domain: str = Field(min_length=3, max_length=253)
+    portal_password: str = Field(min_length=12, max_length=512)
+    public_key_spki: str = Field(min_length=32, max_length=2000)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, v: str) -> str:
+        cleaned = _clean(v)
+        if not cleaned:
+            raise ValueError("name cannot be blank")
+        return cleaned
 
 
 class LoginRequest(BaseModel):
-    institution_id: str
-    password: str
+    institution_id: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=512)
 
 
-class InstitutionRegisterRequest(BaseModel):
-    name: str
-    domain: str
-    portal_password: str
+class PrepareRequest(BaseModel):
+    recipient_name: str = Field(min_length=1, max_length=MAX_TEXT)
+    recipient_id: str = Field(min_length=1, max_length=64)
+    course: str = Field(min_length=1, max_length=MAX_TEXT)
+    grade: str = Field(min_length=1, max_length=64)
+    valid_until: str = Field(default="", max_length=64)
 
-    @field_validator("portal_password")
+    @field_validator("recipient_name", "course", "grade", "recipient_id")
     @classmethod
-    def password_len(cls, v: str) -> str:
-        if len(v) < 8:
-            raise ValueError("portal_password must be at least 8 characters")
-        return v
+    def clean_field(cls, v: str) -> str:
+        cleaned = _clean(v)
+        if not cleaned:
+            raise ValueError("field cannot be blank")
+        return cleaned
 
 
-class CertificateIssueRequest(BaseModel):
-    institution_id: str
-    recipient_name: str
-    recipient_id: str
-    course: str
-    grade: str
-    valid_until: Optional[str] = ""
+class IssueRequest(PrepareRequest):
+    cert_id: str = Field(min_length=8, max_length=64)
+    issued_at: str = Field(min_length=10, max_length=64)
+    signature: str = Field(min_length=32, max_length=256)
 
 
 class RevokeRequest(BaseModel):
-    institution_id: str
-    cert_id: str
-    reason: str
+    cert_id: str = Field(min_length=8, max_length=64)
+    reason: str = Field(min_length=3, max_length=MAX_TEXT)
+    revoked_at: str = Field(min_length=10, max_length=64)
+    nonce: str = Field(min_length=8, max_length=64)
+    signature: str = Field(min_length=32, max_length=256)
 
 
-def _seed_demo() -> None:
-    demo_pw = authn.hash_password(os.environ.get("TRUSTCERT_DEMO_PASSWORD", "trustcert-demo"))
-
-    vit_priv, vit_pub = crypto.generate_keypair()
-    db.register_institution(
-        "INST-VIT", "VIT Chennai", "vit.ac.in", vit_pub, vit_priv, password_hash=demo_pw, preverified=True
-    )
-
-    infosys_priv, infosys_pub = crypto.generate_keypair()
-    db.register_institution(
-        "INST-INFY", "Infosys Ltd", "infosys.com", infosys_pub, infosys_priv, password_hash=demo_pw, preverified=True
-    )
-
-    iit_priv, iit_pub = crypto.generate_keypair()
-    db.register_institution(
-        "INST-IITM", "IIT Madras", "iitm.ac.in", iit_pub, iit_priv, password_hash=demo_pw, preverified=True
-    )
-
-    cert_fields = {
-        "cert_id": crypto.generate_cert_id(),
-        "recipient_name": "Harsha S",
-        "recipient_id": "23BRS1364",
-        "course": "B.Tech Computer Science",
-        "grade": "8.7 CGPA",
-        "institution": "VIT Chennai",
-        "institution_id": "INST-VIT",
-        "issued_at": crypto.utc_now_iso(),
-        "valid_until": "2029-12-31T00:00:00+00:00",
-    }
-    payload_str = crypto.build_canonical_payload(cert_fields)
-    cert_fields["payload_hash"] = crypto.sha256_payload(payload_str)
-    cert_fields["signature"] = crypto.sign_certificate(payload_str, vit_priv)
-    cert_fields["qr_base64"] = generate_qr_base64(cert_fields)
-    db.store_certificate(cert_fields)
-    db.mark_seeded()
+# --- health -----------------------------------------------------------------------------------
 
 
-@app.on_event("startup")
-def startup() -> None:
-    db.init_db()
-    if not db.is_seeded():
-        _seed_demo()
+@api.get("/health")
+def health():
+    return {"status": "ok", "version": app.version, **config.summary()}
 
 
-@app.get("/")
-def root():
-    return {"status": "TrustCert API running", "version": "2.1.0"}
+# --- registration and domain ownership ----------------------------------------------------------
 
 
-@app.post("/auth/login")
-def login(req: LoginRequest):
-    inst = db.get_institution(req.institution_id)
-    if not inst or not inst.get("active", True):
-        raise HTTPException(status_code=401, detail="Invalid institution ID or password")
-    if not authn.verify_password(req.password, inst.get("password_hash", "")):
-        raise HTTPException(status_code=401, detail="Invalid institution ID or password")
-    token = authn.create_access_token(req.institution_id)
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "institution_id": req.institution_id,
-    }
-
-
-@app.get("/institutions")
-def list_institutions():
-    return db.list_all_institutions()
-
-
-@app.post("/institutions/register")
-def register_institution(req: InstitutionRegisterRequest):
-    domain = normalize_domain(req.domain)
+@api.post("/institutions/register", status_code=201)
+def register_institution(req: RegisterRequest):
+    domain = domain_dns.normalize_domain(req.domain)
     if not domain:
-        raise HTTPException(status_code=400, detail="Invalid domain")
-    existing = db.get_institution_by_domain(domain)
-    if existing:
-        raise HTTPException(status_code=400, detail="Domain already registered")
+        raise HTTPException(status_code=400, detail="That does not look like a valid domain")
 
-    inst_id = "INST-" + req.name[:4].upper().replace(" ", "") + crypto.generate_nonce()[:4].upper()
-    private_pem, public_pem = crypto.generate_keypair()
-    pw_hash = authn.hash_password(req.portal_password)
-    inst = db.register_institution(
-        inst_id, req.name, domain, public_pem, private_pem, password_hash=pw_hash, preverified=True
-    )
+    # Reject the key before creating anything, so a malformed key can't leave a half-registered row.
+    try:
+        public_pem = crypto.spki_b64_to_pem(req.public_key_spki)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid public key: {e}") from e
+
+    with db.connect() as conn:
+        if repo.get_institution_by_domain(conn, domain):
+            raise HTTPException(status_code=409, detail="That domain is already registered")
+
+        slug = "".join(ch for ch in req.name.upper() if ch.isalnum())[:4] or "ORG"
+        inst_id = f"INST-{slug}{secrets.token_hex(3).upper()}"
+        token = secrets.token_urlsafe(24)
+
+        inst = repo.create_institution(
+            conn,
+            inst_id=inst_id,
+            name=req.name,
+            domain=domain,
+            public_pem=public_pem,
+            password_hash=authn.hash_password(req.portal_password),
+            verification_token=token,
+            # Previously this was unconditionally True, which let anyone register a domain they did
+            # not control and issue credentials in its name.
+            domain_verified=config.SKIP_DOMAIN_VERIFICATION,
+        )
+
     return {
         "institution_id": inst_id,
         "name": inst["name"],
-        "domain": inst["domain"],
-        "domain_verified": inst["domain_verified"],
-        "public_key": public_pem,
-        "registered_at": inst["registered_at"],
+        "domain": domain,
+        "domain_verified": bool(inst["domain_verified"]),
+        "verification": {
+            "record_type": "TXT",
+            "host": f"_trustcert.{domain}",
+            "value": f"{domain_dns.TXT_PREFIX}{token}",
+            "note": "Add this DNS record, then call the verify-domain endpoint. "
+            "Certificates cannot be issued until the domain is verified.",
+        },
     }
 
 
-@app.get("/institutions/{inst_id}")
-def get_institution(inst_id: str):
-    inst = db.get_institution(inst_id)
-    if not inst or not inst.get("active", True):
-        raise HTTPException(status_code=404, detail="Institution not found")
+@api.post("/institutions/{inst_id}/verify-domain")
+def verify_domain(inst_id: str, token_inst: str = Depends(current_institution_id)):
+    if inst_id != token_inst:
+        raise HTTPException(status_code=403, detail="Session does not match this institution")
+
+    with db.connect() as conn:
+        inst = require_active_institution(inst_id, conn)
+        if inst["domain_verified"]:
+            return {"domain_verified": True, "message": "Domain already verified"}
+
+        if not domain_dns.domain_has_verification_txt(inst["domain"], inst["verification_token"]):
+            raise HTTPException(
+                status_code=400,
+                detail=f"No matching TXT record found on _trustcert.{inst['domain']} or "
+                f"{inst['domain']}. DNS changes can take a few minutes to propagate.",
+            )
+
+        repo.mark_domain_verified(conn, inst_id)
+
+    return {"domain_verified": True, "message": "Domain ownership confirmed"}
+
+
+# --- session ------------------------------------------------------------------------------------
+
+
+@api.post("/auth/login")
+def login(req: LoginRequest, request: Request):
+    # Raising inside the connection block would roll the transaction back — including the very
+    # row that records this failed attempt. The rate limiter would then never count anything.
+    # Each outcome therefore commits in its own block before any exception is raised.
+    with db.connect() as conn:
+        inst = repo.get_institution(conn, req.institution_id)
+        throttled = (
+            repo.count_recent_login_failures(conn, req.institution_id, config.LOGIN_WINDOW_SECONDS)
+            >= config.LOGIN_MAX_ATTEMPTS
+        )
+
+        # Runs a bcrypt comparison even when the institution does not exist, so response time does
+        # not reveal which institution IDs are registered.
+        stored_hash = inst["password_hash"] if inst else ""
+        credentials_ok = authn.verify_password(req.password, stored_hash) and bool(
+            inst and inst["active"]
+        )
+
+        if not throttled and credentials_ok:
+            repo.clear_login_failures(conn, req.institution_id)
+            payload = _portal_state(conn, inst)
+
+    if throttled:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed sign-in attempts. Try again in a few minutes.",
+            headers={"Retry-After": str(config.LOGIN_WINDOW_SECONDS)},
+        )
+
+    if not credentials_ok:
+        with db.connect() as conn:
+            repo.record_login_failure(conn, req.institution_id)
+        logger.info(
+            "failed login for %s from %s",
+            req.institution_id,
+            request.client.host if request.client else "unknown",
+        )
+        raise HTTPException(status_code=401, detail="Invalid institution ID or password")
+
+    token, expires_in = authn.create_access_token(req.institution_id)
+    return {"access_token": token, "token_type": "bearer", "expires_in": expires_in, **payload}
+
+
+def _portal_state(conn, inst: dict) -> dict:
     return {
-        k: v
-        for k, v in inst.items()
-        if k not in ("private_key", "password_hash", "verification_token", "verification_expires")
+        "institution": {
+            "id": inst["id"],
+            "name": inst["name"],
+            "domain": inst["domain"],
+            "domain_verified": bool(inst["domain_verified"]),
+            "key_backed_up": bool(inst["key_backed_up"]),
+            "public_key": inst["public_key"],
+        }
     }
 
 
-@app.post("/certificates/issue")
-def issue_certificate(
-    req: CertificateIssueRequest,
-    token_inst_id: str = Depends(get_bearer_institution),
-):
-    if req.institution_id != token_inst_id:
+@api.get("/auth/session")
+def session(inst_id: str = Depends(current_institution_id)):
+    with db.connect() as conn:
+        inst = require_active_institution(inst_id, conn)
+        return _portal_state(conn, inst)
+
+
+@api.post("/portal/key-backup-confirmed")
+def confirm_key_backup(inst_id: str = Depends(current_institution_id)):
+    with db.connect() as conn:
+        require_active_institution(inst_id, conn)
+        repo.mark_key_backed_up(conn, inst_id)
+    return {"key_backed_up": True}
+
+
+# --- issuing ------------------------------------------------------------------------------------
+
+
+def _assert_can_issue(inst: dict) -> None:
+    if not inst["domain_verified"]:
         raise HTTPException(
             status_code=403,
-            detail="Token institution does not match institution_id in body",
+            detail="Domain ownership is not verified. Add the DNS TXT record and verify first.",
         )
-    inst = db.get_institution(req.institution_id)
-    if not inst or not inst.get("active", True):
-        raise HTTPException(status_code=404, detail="Institution not found")
-    if not inst["domain_verified"]:
-        raise HTTPException(status_code=403, detail="Institution domain not verified")
+    if not inst["key_backed_up"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Download and confirm your encrypted key backup before issuing. "
+            "Losing this key permanently ends your ability to issue or revoke.",
+        )
 
-    cert_fields = {
+
+@api.post("/portal/certificates/prepare")
+def prepare_certificate(req: PrepareRequest, inst_id: str = Depends(current_institution_id)):
+    """Return the exact bytes the browser must sign.
+
+    The server allocates `cert_id` and `issued_at` rather than accepting the client's, so an
+    institution cannot choose a colliding id or backdate a credential. Nothing is persisted here;
+    the certificate only exists once the signed version arrives at `issue_certificate`.
+    """
+    with db.connect() as conn:
+        inst = require_active_institution(inst_id, conn)
+        _assert_can_issue(inst)
+
+    fields = {
         "cert_id": crypto.generate_cert_id(),
         "recipient_name": req.recipient_name,
         "recipient_id": req.recipient_id,
         "course": req.course,
         "grade": req.grade,
         "institution": inst["name"],
-        "institution_id": req.institution_id,
+        "institution_id": inst["id"],
         "issued_at": crypto.utc_now_iso(),
         "valid_until": req.valid_until or "",
     }
-
-    payload_str = crypto.build_canonical_payload(cert_fields)
-    cert_fields["payload_hash"] = crypto.sha256_payload(payload_str)
-    cert_fields["signature"] = crypto.sign_certificate(payload_str, inst["private_key"])
-    cert_fields["qr_base64"] = generate_qr_base64(cert_fields)
-
-    db.store_certificate(cert_fields)
-
-    return cert_fields
+    return {
+        "fields": fields,
+        "canonical_payload": crypto.canonical_payload(fields),
+        "payload_hash": crypto.sha256_hex(crypto.canonical_payload(fields)),
+    }
 
 
-@app.get("/certificates/{cert_id}")
-def get_certificate(cert_id: str):
-    cert = db.get_certificate(cert_id)
-    if not cert:
-        raise HTTPException(status_code=404, detail="Certificate not found")
-    return cert
+@api.post("/portal/certificates", status_code=201)
+def issue_certificate(req: IssueRequest, inst_id: str = Depends(current_institution_id)):
+    with db.connect() as conn:
+        inst = require_active_institution(inst_id, conn)
+        _assert_can_issue(inst)
+
+        try:
+            issued_at = datetime.fromisoformat(req.issued_at)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="issued_at is not a valid ISO-8601 timestamp")
+        if issued_at.tzinfo is None:
+            raise HTTPException(status_code=400, detail="issued_at must include a timezone offset")
+        if abs(datetime.now(timezone.utc) - issued_at) > ISSUED_AT_TOLERANCE:
+            raise HTTPException(
+                status_code=400,
+                detail="issued_at is too far from server time; request a fresh prepare",
+            )
+
+        if repo.get_certificate(conn, req.cert_id):
+            raise HTTPException(status_code=409, detail="That certificate ID already exists")
+
+        # Rebuild the signed bytes from the submitted fields. The client's own canonical string is
+        # never trusted — if the two disagree, the signature simply will not verify.
+        fields = {
+            "cert_id": req.cert_id,
+            "recipient_name": req.recipient_name,
+            "recipient_id": req.recipient_id,
+            "course": req.course,
+            "grade": req.grade,
+            "institution": inst["name"],
+            "institution_id": inst["id"],
+            "issued_at": req.issued_at,
+            "valid_until": req.valid_until or "",
+        }
+        payload = crypto.canonical_payload(fields)
+
+        # The invariant. Nothing is written unless the institution's key actually signed this.
+        if not crypto.verify_signature(payload, req.signature, inst["public_key"]):
+            raise HTTPException(
+                status_code=400,
+                detail="Signature does not match the certificate contents and this "
+                "institution's registered public key",
+            )
+
+        fields["payload_hash"] = crypto.sha256_hex(payload)
+        fields["signature"] = req.signature
+        repo.store_certificate(conn, fields)
+
+    return {**fields, "qr_base64": generate_qr_base64(req.cert_id), "verify_url": verify_url(req.cert_id)}
 
 
-@app.get("/certificates/{cert_id}/qr")
-def get_qr_image(cert_id: str):
-    cert = db.get_certificate(cert_id)
-    if not cert:
-        raise HTTPException(status_code=404, detail="Certificate not found")
-    buf = generate_qr_image(cert)
-    return StreamingResponse(buf, media_type="image/png")
+@api.post("/portal/revocations")
+def revoke(req: RevokeRequest, inst_id: str = Depends(current_institution_id)):
+    """Revocation is signed by the institution's key, not merely authorised by a session token.
+
+    A stolen portal session alone must not be enough to invalidate someone's credential.
+    """
+    with db.connect() as conn:
+        inst = require_active_institution(inst_id, conn)
+
+        cert = repo.get_certificate(conn, req.cert_id)
+        if not cert:
+            raise HTTPException(status_code=404, detail="Certificate not found")
+        if cert["institution_id"] != inst_id:
+            raise HTTPException(status_code=403, detail="You can only revoke your own certificates")
+        if repo.is_revoked(conn, req.cert_id):
+            raise HTTPException(status_code=409, detail="Certificate is already revoked")
+
+        payload = crypto.revocation_payload(req.cert_id, req.reason, inst_id, req.revoked_at, req.nonce)
+        if not crypto.verify_signature(payload, req.signature, inst["public_key"]):
+            raise HTTPException(
+                status_code=400, detail="Revocation signature does not verify against your public key"
+            )
+
+        tip = repo.store_revocation(
+            conn,
+            {
+                "cert_id": req.cert_id,
+                "institution_id": inst_id,
+                "reason": req.reason,
+                "revoked_at": req.revoked_at,
+                "nonce": req.nonce,
+                "signature": req.signature,
+            },
+        )
+
+    return {"revoked": True, "cert_id": req.cert_id, "chain_hash": tip}
 
 
-@app.get("/certificate-templates")
-def get_certificate_templates():
-    """Built-in demo PDF layouts (no file upload — templates are defined in code)."""
-    return {"templates": list_templates()}
+@api.get("/portal/certificates")
+def list_own_certificates(inst_id: str = Depends(current_institution_id)):
+    """Scoped to the token's own institution.
+
+    The previous build exposed this unauthenticated at `/institutions/{id}/certificates`, letting
+    anyone dump every recipient's name, roll number, course and grade for any institution.
+    """
+    with db.connect() as conn:
+        inst = require_active_institution(inst_id, conn)
+        certs = repo.list_certificates(conn, inst_id)
+        revoked = {r["cert_id"] for r in repo.list_revocations(conn)}
+
+    return {
+        "institution": inst["name"],
+        "certificates": [
+            {**c, "revoked": c["cert_id"] in revoked, "verify_url": verify_url(c["cert_id"])}
+            for c in certs
+        ],
+    }
 
 
-@app.get("/certificates/{cert_id}/pdf")
-def get_certificate_pdf(cert_id: str, template: str = "classic"):
-    cert = db.get_certificate(cert_id)
-    if not cert:
-        raise HTTPException(status_code=404, detail="Certificate not found")
+# --- public verification --------------------------------------------------------------------------
+
+
+@api.get("/verify/{cert_id}")
+def verify_certificate(cert_id: str):
+    with db.connect() as conn:
+        cert = repo.get_certificate(conn, cert_id)
+        if not cert:
+            return {
+                "valid": False,
+                "status": "NOT_FOUND",
+                "message": "No certificate with this ID exists in the TrustCert registry.",
+                "cert_id": cert_id,
+            }
+
+        inst = repo.get_institution(conn, cert["institution_id"])
+        revocation = repo.get_revocation(conn, cert_id)
+
+    if not inst:
+        return {
+            "valid": False,
+            "status": "ISSUER_NOT_FOUND",
+            "message": "The issuing institution is no longer in the registry.",
+            "cert_id": cert_id,
+        }
+
+    fields = {k: cert[k] for k in crypto.SIGNED_FIELDS if k != "institution"}
+    fields["institution"] = inst["name"]
+    payload = crypto.canonical_payload(fields)
+    recomputed = crypto.sha256_hex(payload)
+    hash_matches = recomputed == cert["payload_hash"]
+    signature_valid = crypto.verify_signature(payload, cert["signature"], inst["public_key"])
+
+    # Integrity is reported before revocation: a tampered certificate is a different and more
+    # serious finding than a validly-issued one that was later withdrawn.
+    if not (hash_matches and signature_valid):
+        return {
+            "valid": False,
+            "status": "TAMPERED",
+            "message": "This certificate's contents do not match what the institution signed.",
+            "cert_id": cert_id,
+            "institution": inst["name"],
+            "hash_matches": hash_matches,
+            "signature_valid": signature_valid,
+            "stored_hash": cert["payload_hash"],
+            "recomputed_hash": recomputed,
+        }
+
+    if revocation:
+        return {
+            "valid": False,
+            "status": "REVOKED",
+            "message": "This certificate was genuinely issued, then withdrawn by the institution.",
+            "cert_id": cert_id,
+            "institution": inst["name"],
+            "recipient_name": cert["recipient_name"],
+            "course": cert["course"],
+            "revoked_at": revocation["revoked_at"],
+            "revocation_reason": revocation["reason"],
+            "chain_hash": revocation["chain_hash"],
+        }
+
+    expired = False
+    if cert["valid_until"]:
+        try:
+            expired = datetime.fromisoformat(cert["valid_until"]) < datetime.now(timezone.utc)
+        except ValueError:
+            expired = False
+
+    return {
+        "valid": not expired,
+        "status": "EXPIRED" if expired else "VERIFIED",
+        "message": (
+            "This certificate is authentic, but its validity period has ended."
+            if expired
+            else "This certificate is authentic and currently valid."
+        ),
+        "cert_id": cert["cert_id"],
+        "recipient_name": cert["recipient_name"],
+        "recipient_id": cert["recipient_id"],
+        "course": cert["course"],
+        "grade": cert["grade"],
+        "institution": inst["name"],
+        "institution_domain": inst["domain"],
+        "domain_verified": bool(inst["domain_verified"]),
+        "issued_at": cert["issued_at"],
+        "valid_until": cert["valid_until"],
+        "payload_hash": cert["payload_hash"],
+        "recomputed_hash": recomputed,
+        "hash_matches": hash_matches,
+        "signature_valid": signature_valid,
+        "public_key": inst["public_key"],
+    }
+
+
+@api.get("/institutions")
+def list_institutions():
+    with db.connect() as conn:
+        return repo.list_institutions(conn)
+
+
+@api.get("/certificates/{cert_id}/qr")
+def certificate_qr(cert_id: str):
+    with db.connect() as conn:
+        if not repo.get_certificate(conn, cert_id):
+            raise HTTPException(status_code=404, detail="Certificate not found")
+    return StreamingResponse(
+        generate_qr_image(cert_id),
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@api.get("/certificates/{cert_id}/pdf")
+def certificate_pdf(cert_id: str, template: str = "formal"):
+    with db.connect() as conn:
+        cert = repo.get_certificate(conn, cert_id)
+        if not cert:
+            raise HTTPException(status_code=404, detail="Certificate not found")
+        inst = repo.get_institution(conn, cert["institution_id"])
+
+    payload = {**cert, "institution": inst["name"] if inst else ""}
     try:
-        buf = generate_certificate_pdf(cert, template_id=template)
+        buf = generate_certificate_pdf(payload, template_id=template)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
     return StreamingResponse(
         buf,
         media_type="application/pdf",
@@ -266,153 +599,31 @@ def get_certificate_pdf(cert_id: str, template: str = "classic"):
     )
 
 
-@app.get("/institutions/{inst_id}/certificates")
-def list_certificates(inst_id: str):
-    inst = db.get_institution(inst_id)
-    if not inst or not inst.get("active", True):
-        raise HTTPException(status_code=404, detail="Institution not found")
-    certs = db.get_all_certificates(inst_id)
-    return {"institution": inst["name"], "certificates": certs}
+@api.get("/certificate-templates")
+def certificate_templates():
+    return {"templates": list_templates()}
 
 
-@app.get("/verify/{cert_id}")
-def verify_certificate(cert_id: str):
-    cert = db.get_certificate(cert_id)
-    if not cert:
-        return {
-            "valid": False,
-            "status": "NOT_FOUND",
-            "message": "Certificate ID not found in TrustCert registry",
-            "cert_id": cert_id,
-        }
-
-    revoked = db.is_revoked(cert_id)
-    if revoked:
-        return {
-            "valid": False,
-            "status": "REVOKED",
-            "message": "This certificate has been revoked by the issuing institution",
-            "cert_id": cert_id,
-            "institution": cert["institution"],
-            "recipient_name": cert["recipient_name"],
-        }
-
-    inst = db.get_institution(cert["institution_id"])
-    if not inst:
-        return {
-            "valid": False,
-            "status": "ISSUER_NOT_FOUND",
-            "message": "Issuing institution not found",
-            "cert_id": cert_id,
-        }
-    if not inst.get("active", True):
-        return {
-            "valid": False,
-            "status": "ISSUER_SUSPENDED",
-            "message": "Issuing institution is not active in the TrustCert registry",
-            "cert_id": cert_id,
-        }
-
-    cert_fields = {
-        "cert_id": cert["cert_id"],
-        "recipient_name": cert["recipient_name"],
-        "recipient_id": cert["recipient_id"],
-        "course": cert["course"],
-        "grade": cert["grade"],
-        "institution": cert["institution"],
-        "institution_id": cert["institution_id"],
-        "issued_at": cert["issued_at"],
-        "valid_until": cert.get("valid_until", ""),
-    }
-    payload_str = crypto.build_canonical_payload(cert_fields)
-    recomputed_hash = crypto.sha256_payload(payload_str)
-    hash_matches = recomputed_hash == cert["payload_hash"]
-    sig_valid = crypto.verify_signature(payload_str, cert["signature"], inst["public_key"])
-
-    if not hash_matches or not sig_valid:
-        return {
-            "valid": False,
-            "status": "TAMPERED",
-            "message": "Signature verification failed — certificate data has been tampered with",
-            "cert_id": cert_id,
-            "hash_matches": hash_matches,
-            "signature_valid": sig_valid,
-            "payload_hash": cert.get("payload_hash"),
-            "recomputed_hash": recomputed_hash,
-            "issued_at": cert.get("issued_at"),
-        }
-
-    return {
-        "valid": True,
-        "status": "VERIFIED",
-        "message": "Certificate is cryptographically verified and authentic",
-        "cert_id": cert["cert_id"],
-        "recipient_name": cert["recipient_name"],
-        "recipient_id": cert["recipient_id"],
-        "course": cert["course"],
-        "grade": cert["grade"],
-        "institution": cert["institution"],
-        "institution_domain": inst["domain"],
-        "domain_verified": inst["domain_verified"],
-        "issued_at": cert["issued_at"],
-        "valid_until": cert.get("valid_until", ""),
-        "payload_hash": cert["payload_hash"],
-        "recomputed_hash": recomputed_hash,
-        "hash_matches": hash_matches,
-        "signature_valid": sig_valid,
-        "public_key_used": inst["public_key"],
-    }
+@api.get("/revocation-log")
+def revocation_log():
+    with db.connect() as conn:
+        return {"chain_tip": repo.get_chain_tip(conn), "entries": repo.list_revocations(conn)}
 
 
-@app.post("/revoke")
-def revoke_certificate(
-    req: RevokeRequest,
-    token_inst_id: str = Depends(get_bearer_institution),
-):
-    if req.institution_id != token_inst_id:
-        raise HTTPException(
-            status_code=403,
-            detail="Token institution does not match institution_id in body",
-        )
-    inst = db.get_institution(req.institution_id)
-    if not inst or not inst.get("active", True):
-        raise HTTPException(status_code=404, detail="Institution not found")
-
-    cert = db.get_certificate(req.cert_id)
-    if not cert:
-        raise HTTPException(status_code=404, detail="Certificate not found")
-
-    if cert["institution_id"] != req.institution_id:
-        raise HTTPException(status_code=403, detail="You can only revoke your own certificates")
-
-    if db.is_revoked(req.cert_id):
-        raise HTTPException(status_code=400, detail="Certificate already revoked")
-
-    entry = crypto.build_revocation_entry(
-        req.cert_id, req.reason, req.institution_id, inst["private_key"]
-    )
-    db.revoke_certificate(entry)
-
-    return {
-        "revoked": True,
-        "cert_id": req.cert_id,
-        "reason": req.reason,
-        "chain_hash": entry["chain_hash"],
-        "revoked_at": entry["revoked_at"],
-    }
+@api.get("/demo/samples")
+def demo_samples():
+    """Certificate IDs the landing and verify pages use for their worked examples."""
+    with db.connect() as conn:
+        certs = repo.list_certificates(conn, "INST-VIT")
+        revoked = {r["cert_id"] for r in repo.list_revocations(conn)}
+    valid = next((c["cert_id"] for c in certs if c["cert_id"] not in revoked), None)
+    revoked_id = next((c["cert_id"] for c in certs if c["cert_id"] in revoked), None)
+    return {"valid": valid, "revoked": revoked_id}
 
 
-@app.get("/revocation-log")
-def get_revocation_log():
-    return {
-        "chain_tip": db.get_revocation_chain_tip(),
-        "entries": db.get_revocation_log(),
-    }
+app.include_router(api)
 
 
-@app.get("/demo/first-cert-id")
-def get_first_cert_id():
-    cert = db.get_first_certificate_any()
-    if not cert:
-        raise HTTPException(status_code=404, detail="No certificates")
-    return {"cert_id": cert["cert_id"], "cert": cert}
+@app.get("/")
+def root():
+    return {"service": "TrustCert API", "docs": "/docs", "health": "/api/health"}

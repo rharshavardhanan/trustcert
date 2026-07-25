@@ -1,51 +1,36 @@
+"""QR codes pointing at the hosted verification page.
+
+The previous build embedded the entire certificate payload plus signature in the QR. That produced
+a dense, hard-to-scan code and invited readers to trust data carried in the QR itself. Encoding
+just the verification URL keeps the code sparse and forces verification to go through the server,
+which is the only party that can check the signature and the revocation list.
+"""
+
+from __future__ import annotations
+
 import base64
-import json
-import os
 from io import BytesIO
 
 import qrcode
-from PIL import Image
+from qrcode.constants import ERROR_CORRECT_Q
 
-_PUBLIC_API = os.environ.get("TRUSTCERT_PUBLIC_API_URL", "http://localhost:8000").rstrip("/")
-
-
-def build_qr_payload(cert: dict) -> str:
-    qr_data = {
-        "cert_id":        cert["cert_id"],
-        "recipient_name": cert["recipient_name"],
-        "recipient_id":   cert["recipient_id"],
-        "course":         cert["course"],
-        "grade":          cert["grade"],
-        "institution":    cert["institution"],
-        "institution_id": cert["institution_id"],
-        "issued_at":      cert["issued_at"],
-        "valid_until":    cert.get("valid_until", ""),
-        "payload_hash":   cert["payload_hash"],
-        "signature":      cert["signature"],
-        "verify_url":     f"{_PUBLIC_API}/verify/{cert['cert_id']}"
-    }
-    return json.dumps(qr_data, separators=(",", ":"))
+from . import config
 
 
-def generate_qr_image(cert: dict) -> BytesIO:
-    payload = build_qr_payload(cert)
+def verify_url(cert_id: str) -> str:
+    return f"{config.PUBLIC_APP_URL}/verify/{cert_id}"
 
-    qr = qrcode.QRCode(
-        version=None,
-        error_correction=qrcode.constants.ERROR_CORRECT_H,
-        box_size=8,
-        border=3,
-    )
-    qr.add_data(payload)
+
+def generate_qr_image(cert_id: str) -> BytesIO:
+    qr = qrcode.QRCode(version=None, error_correction=ERROR_CORRECT_Q, box_size=10, border=2)
+    qr.add_data(verify_url(cert_id))
     qr.make(fit=True)
-
-    img = qr.make_image(fill_color="#0a0a0a", back_color="#ffffff")
+    img = qr.make_image(fill_color="#0A0A0B", back_color="#FFFFFF")
     buf = BytesIO()
     img.save(buf, format="PNG")
     buf.seek(0)
     return buf
 
 
-def generate_qr_base64(cert: dict) -> str:
-    buf = generate_qr_image(cert)
-    return base64.b64encode(buf.read()).decode()
+def generate_qr_base64(cert_id: str) -> str:
+    return base64.b64encode(generate_qr_image(cert_id).read()).decode()
