@@ -1,0 +1,283 @@
+@import "tailwindcss";
+@import "@fontsource-variable/archivo";
+@import "@fontsource-variable/martian-mono";
+
+/* ---------------------------------------------------------------------------------------------
+   TrustCert — split-flap departure board.
+
+   The world is a mechanical station board mounted on a concourse wall. That is not decoration:
+   a Solari board exists to resolve a question into exactly one public state and is physically
+   incapable of showing a half-answer, which is this product's "three verdicts, no gradient" rule
+   expressed as an object instead of a claim.
+
+   Two grounds, and the distinction matters:
+     - the CONCOURSE is the page — warm limestone, lit, where you read;
+     - the BOARD is an object placed on it — matte charcoal, printed, where verdicts are posted.
+
+   The board's colours do not invert with the theme, because an object does not change colour when
+   the lights go down. Dark theme moves the concourse to night; the board is the same board.
+
+   Discipline that keeps this out of the "dark UI with a neon accent" cluster: nothing emits light.
+   No glow, no bloom, no saturated halo. Flap faces are printed card with a hinge and a cast
+   shadow. If an element looks lit from within, it is wrong.
+--------------------------------------------------------------------------------------------- */
+
+@theme {
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Martian Mono Variable", ui-monospace, monospace;
+
+  --radius-flap: 3px;
+  --radius-panel: 4px;
+
+  /* The board's own motion: fast, mechanical, decisive. Not a soft UI ease. */
+  --ease-mech: cubic-bezier(0.2, 0.9, 0.15, 1);
+}
+
+:root {
+  color-scheme: light;
+
+  /* --- concourse (the page) ------------------------------------------------------------- */
+  --concourse: #e7e3da;
+  --concourse-raised: #f2efe8;
+  --concourse-sunken: #dad5ca;
+  --ink: #17181a;
+  --ink-2: #4b4e52;
+  --ink-3: #5c6064;
+  --rule: #c9c3b6;
+  --rule-strong: #a9a296;
+
+  /* --- verdicts on the concourse ------------------------------------------------------- */
+  --real: #1d6b45;
+  --altered: #b32d20;
+  --withdrawn: #5c6369;
+}
+
+:root[data-theme="dark"],
+:root:not([data-theme="light"]) {
+  /* Night concourse. The hall after hours: the wall goes dark, the board does not change. */
+  color-scheme: dark;
+
+  --concourse: #131416;
+  --concourse-raised: #1c1e20;
+  --concourse-sunken: #0d0e0f;
+  --ink: #f0ede6;
+  --ink-2: #b0b3b7;
+  --ink-3: #8d9195;
+  --rule: #2e3134;
+  --rule-strong: #43474b;
+
+  --real: #56c48d;
+  --altered: #ff8a76;
+  --withdrawn: #a6aeb6;
+}
+
+/* The media query only applies when the user has not chosen explicitly. Written as a separate
+   block so an explicit `data-theme="light"` always wins over the OS preference. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+
+    --concourse: #e7e3da;
+    --concourse-raised: #f2efe8;
+    --concourse-sunken: #dad5ca;
+    --ink: #17181a;
+    --ink-2: #4b4e52;
+    --ink-3: #5c6064;
+    --rule: #c9c3b6;
+    --rule-strong: #a9a296;
+
+    --real: #1d6b45;
+    --altered: #b32d20;
+    --withdrawn: #5c6369;
+  }
+}
+
+:root {
+  /* --- the board (an object; constant across themes) ----------------------------------- */
+  --board: #1a1b1d;
+  --board-raised: #232527;
+  --board-top: #292b2e;
+  --board-hinge: #0d0e0f;
+  --board-ink: #f2efe8;
+  --board-ink-2: #9da0a4;
+  --board-rule: #313336;
+
+  /* Signage amber. Board-only for text: on limestone it fails contrast, so on the concourse it
+     may appear as a fill behind dark ink and never as ink itself. */
+  --amber: #e8a317;
+
+  --real-board: #56c48d;
+  --altered-board: #ff8a76;
+  --withdrawn-board: #a6aeb6;
+
+  /* Cast shadows: real offset plus blur. The board hangs off the wall; flaps sit on the board. */
+  --shadow-board: 0 28px 60px -24px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.2);
+  --shadow-flap: 0 1px 0 rgb(0 0 0 / 0.45);
+  --shadow-panel: 0 12px 28px -18px rgb(23 24 26 / 0.35);
+}
+
+* {
+  border-color: var(--rule);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--concourse);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--amber);
+  color: #17181a;
+}
+
+:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+/* =============================================================================================
+   The flap — the signature material.
+
+   A physical flap is two hinged halves of printed card. The top half catches more light, a dark
+   hinge line runs across the middle, and the resting card casts a hairline shadow onto the one
+   behind it. Every character cell, verdict and status pill on this site is built from this.
+   ============================================================================================= */
+
+@utility flap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--board-raised);
+  color: var(--board-ink);
+  border-radius: var(--radius-flap);
+  box-shadow: var(--shadow-flap);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-feature-settings: "tnum" 1;
+  /* Makes this a stacking context so the lit overlay's negative z-index stays inside the cell
+     instead of escaping to an ancestor and painting behind the board itself. */
+  isolation: isolate;
+}
+
+/* Upper half, very slightly lighter — the card catching the hall light. */
+@utility flap-lit {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 50% 0;
+    background: var(--board-top);
+    pointer-events: none;
+    /* Below the glyph. An absolutely positioned pseudo-element paints *above* in-flow text by
+       default, which silently covered the top half of every character on the board. */
+    z-index: -1;
+  }
+}
+
+/* The hinge. One dark hairline at the fold, sitting above the glyph so the character is split by
+   it exactly as it would be on a real flap. */
+@utility flap-hinge {
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 1px;
+    background: var(--board-hinge);
+    z-index: 2;
+    pointer-events: none;
+  }
+}
+
+/* An empty slot: a flap position with no card in it. Used once, deliberately, for the key we were
+   never given — the board cannot display what it does not hold. */
+@utility flap-empty {
+  background: var(--board-hinge);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.6);
+  color: transparent;
+}
+
+/* =============================================================================================
+   Board and concourse surfaces
+   ============================================================================================= */
+
+@utility board {
+  background: var(--board);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-board);
+}
+
+/* Rows are the board's grammar. Scored dividers, never card gaps. */
+@utility board-row {
+  border-top: 1px solid var(--board-rule);
+}
+
+@utility panel {
+  background: var(--concourse-raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-panel);
+}
+
+/* Small caps signage label. One named kicker used consistently as board furniture — column
+   headers and status legends — not an eyebrow sprinkled over every section. */
+@utility signage {
+  font-family: var(--font-sans);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+@utility code {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+/* =============================================================================================
+   Motion
+
+   The board has exactly one authored moment: the flap settle. It belongs to verdicts and arriving
+   data only. Applying it to ordinary UI would be unbearable, and would spend the signature on
+   nothing.
+   ============================================================================================= */
+
+@keyframes flap-settle {
+  0% {
+    transform: translateY(-42%) scaleY(0.55);
+    opacity: 0.5;
+  }
+  60% {
+    transform: translateY(3%) scaleY(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scaleY(1);
+    opacity: 1;
+  }
+}
+
+@utility flap-settling {
+  animation: flap-settle 130ms var(--ease-mech);
+  transform-origin: top center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

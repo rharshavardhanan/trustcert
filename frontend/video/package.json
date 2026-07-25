@@ -1,0 +1,29 @@
+{
+  "name": "trustcert-video",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Remotion source for the landing-page explainer. Deliberately a separate package from the frontend app: Remotion pulls in a ~200MB native compositor that Vercel would install on every build and never use.",
+  "scripts": {
+    "studio": "remotion studio index.ts",
+    "narrate": "node scripts/narrate.mjs",
+    "render": "remotion render index.ts Explainer ../public/explainer.mp4 --log=info",
+    "poster": "remotion still index.ts Explainer ../public/explainer-poster.jpg --frame=1060 --quality=90",
+    "build": "npm run render && npm run poster",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.499",
+    "@remotion/fonts": "^4.0.499",
+    "@remotion/media": "4.0.499",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "remotion": "4.0.499"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "kokoro-js": "^1.2.1",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "fps": 30,
+  "voice": "af_heart",
+  "model": "onnx-community/Kokoro-82M-v1.0-ONNX",
+  "totalDurationInSeconds": 42.85,
+  "totalDurationInFrames": 1286,
+  "lines": [
+    {
+      "id": "problem",
+      "text": "A certificate is just a piece of paper. Anyone with an afternoon and a photo editor can make one that looks perfect.",
+      "src": "narration/problem.wav",
+      "startInSeconds": 0,
+      "durationInSeconds": 7.7,
+      "startFrame": 0,
+      "durationInFrames": 231
+    },
+    {
+      "id": "question",
+      "text": "So how would you know?",
+      "src": "narration/question.wav",
+      "startInSeconds": 8.05,
+      "durationInSeconds": 1.75,
+      "startFrame": 242,
+      "durationInFrames": 53
+    },
+    {
+      "id": "answer",
+      "text": "TrustCert tells you in about three seconds.",
+      "src": "narration/answer.wav",
+      "startInSeconds": 10.3,
+      "durationInSeconds": 2.8,
+      "startFrame": 309,
+      "durationInFrames": 84
+    },
+    {
+      "id": "sign",
+      "text": "When a school issues a certificate, they sign it on their own computer, with a key we never receive. So we could not fake one even if we wanted to.",
+      "src": "narration/sign.wav",
+      "startInSeconds": 13.65,
+      "durationInSeconds": 9.05,
+      "startFrame": 410,
+      "durationInFrames": 272
+    },
+    {
+      "id": "drop",
+      "text": "You drop the file in. Your own device reads the code printed on it. The certificate itself never leaves your hands.",
+      "src": "narration/drop.wav",
+      "startInSeconds": 23.1,
+      "durationInSeconds": 7.4,
+      "startFrame": 693,
+      "durationInFrames": 222
+    },
+    {
+      "id": "verdict",
+      "text": "Then you get one of three answers. Real. Altered. Or withdrawn by the school.",
+      "src": "narration/verdict.wav",
+      "startInSeconds": 30.9,
+      "durationInSeconds": 5.375,
+      "startFrame": 927,
+      "durationInFrames": 161
+    },
+    {
+      "id": "close",
+      "text": "No phone calls. No waiting on a registrar. Just an answer you can trust.",
+      "src": "narration/close.wav",
+      "startInSeconds": 36.725,
+      "durationInSeconds": 5.225,
+      "startFrame": 1102,
+      "durationInFrames": 157
+    }
+  ]
+}
