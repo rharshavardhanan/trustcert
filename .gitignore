@@ -1,10 +1,30 @@
+# --- dependencies & build output ---
 .venv/
+node_modules/
+frontend/dist/
+.vercel/
+
+# --- python ---
 __pycache__/
 *.py[cod]
+.pytest_cache/
+
+# --- local data ---
+# The SQLite database is created on first run and seeded; nothing here is source.
 data/
 *.db
-node_modules/
-web/dist/
-.DS_Store
 .env
 .env.local
+
+# --- tooling scratch ---
+# Playwright MCP output (screenshots, console dumps) from UI verification runs.
+.playwright-mcp/
+# Design-skill working state. The durable decisions live in DESIGN.md and PRODUCT.md.
+.impeccable/
+
+# Remotion render scratch. The finished explainer in frontend/public/ is committed, because
+# Vercel builds only the frontend and never runs a render.
+frontend/video/out/
+frontend/video/.cache/
+
+.DS_Store
